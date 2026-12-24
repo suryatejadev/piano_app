@@ -31,7 +31,7 @@ const WORKOUT_SECTIONS: SectionMeta[] = [
   {
     id: 'scales',
     label: 'Scales',
-    shortDesc: '2-Octave Major & Minor · Modes · Chord Scales',
+    shortDesc: '1-Oct All Keys · 2-Oct 1-Hand · Chord Scales · Modes',
     weight: 0.2,
   },
   {
@@ -76,11 +76,10 @@ const createDefaultSettings = (showKeys: boolean): V2WorkoutSettings => ({
     includeAccidentals: false,
   },
   scales: {
-    includeMajor: true,
-    includeMinor: true,
-    includeModes: false,
-    includeChordScales: false,
-    includeAccidentals: false,
+    oneOctAllKeys: true,
+    twoOctOneHand: true,
+    majorChordScales: true,
+    naturalModes: true,
   },
   ear: {
     includeThreeNoteCells: false,

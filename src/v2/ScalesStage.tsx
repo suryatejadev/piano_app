@@ -5,38 +5,39 @@ import { CheatsheetModal } from './CheatsheetModal';
 import type { V2ScalesSettings } from './types';
 
 const NATURAL_ROOTS = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
-const ACCIDENTAL_ROOTS = ['Db', 'Eb', 'F#', 'Ab', 'Bb'];
 const CHROMATIC_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const CHROMATIC_FLAT = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B'];
+const ALL_KEYS_ROOTS = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
-type LinearScaleKind =
+type ScaleIntervalId =
   | 'major'
   | 'minor'
   | 'dorian'
   | 'phrygian'
   | 'lydian'
   | 'mixolydian'
+  | 'aeolian'
   | 'locrian';
 
-const LINEAR_INTERVALS: Record<LinearScaleKind, number[]> = {
+const SCALE_INTERVALS: Record<ScaleIntervalId, number[]> = {
   major: [0, 2, 4, 5, 7, 9, 11],
   minor: [0, 2, 3, 5, 7, 8, 10],
   dorian: [0, 2, 3, 5, 7, 9, 10],
   phrygian: [0, 1, 3, 5, 7, 8, 10],
   lydian: [0, 2, 4, 6, 7, 9, 11],
   mixolydian: [0, 2, 4, 5, 7, 9, 10],
+  aeolian: [0, 2, 3, 5, 7, 8, 10],
   locrian: [0, 1, 3, 5, 6, 8, 10],
 };
 
-const LINEAR_LABELS: Record<LinearScaleKind, { name: string; hint: string }> = {
-  major: { name: 'Major Scale', hint: '2 Hands · 2 Octaves Up & Down' },
-  minor: { name: 'Natural Minor Scale', hint: '2 Hands · 2 Octaves Up & Down' },
-  dorian: { name: 'Dorian Mode', hint: 'Minor with natural 6 · 2 Octaves Up & Down' },
-  phrygian: { name: 'Phrygian Mode', hint: 'Minor with ♭2 · 2 Octaves Up & Down' },
-  lydian: { name: 'Lydian Mode', hint: 'Major with ♯4 · 2 Octaves Up & Down' },
-  mixolydian: { name: 'Mixolydian Mode', hint: 'Major with ♭7 · 2 Octaves Up & Down' },
-  locrian: { name: 'Locrian Mode', hint: 'Minor with ♭2 & ♭5 · 2 Octaves Up & Down' },
-};
+const MODE_OPTIONS: Array<{ id: ScaleIntervalId; label: string }> = [
+  { id: 'dorian', label: 'Dorian' },
+  { id: 'phrygian', label: 'Phrygian' },
+  { id: 'lydian', label: 'Lydian' },
+  { id: 'mixolydian', label: 'Mixolydian' },
+  { id: 'aeolian', label: 'Aeolian' },
+  { id: 'locrian', label: 'Locrian' },
+];
 
 interface ChordScaleStep {
   numeral: string;
@@ -46,10 +47,8 @@ interface ChordScaleStep {
 interface ScalePrompt {
   title: string;
   subtitle: string;
-  kind: 'linear2Oct' | 'chordScale';
-  // For 2-octave linear scales (29 steps: 15 up + 14 down)
+  kind: 'linear1Oct' | 'linear2Oct' | 'chordScale';
   expectedPitchClasses: number[];
-  // For diatonic chord scales (15 triads: 8 up + 7 down)
   chordSteps: ChordScaleStep[];
   ascLength: number;
 }
@@ -60,19 +59,21 @@ function rootToPitchClass(root: string): number {
   return Math.max(0, CHROMATIC_FLAT.indexOf(root));
 }
 
-function buildTwoOctavePitchClasses(rootPc: number, intervals: number[]): { pcs: number[]; ascLength: number } {
-  const oct1 = intervals.map(semi => (rootPc + semi) % 12);
-  const oct2 = intervals.map(semi => (rootPc + semi) % 12);
-  const ascending = [...oct1, ...oct2, rootPc]; // 7 + 7 + 1 = 15 notes ascending
-  const descending = [...ascending].reverse().slice(1); // 14 notes descending
+function buildLinearPitchClasses(
+  rootPc: number,
+  intervals: number[],
+  octaves: 1 | 2,
+): { pcs: number[]; ascLength: number } {
+  const oneOct = intervals.map(semi => (rootPc + semi) % 12);
+  const ascending =
+    octaves === 1 ? [...oneOct, rootPc] : [...oneOct, ...oneOct, rootPc];
+  const descending = [...ascending].reverse().slice(1);
   return { pcs: [...ascending, ...descending], ascLength: ascending.length };
 }
 
-function buildDiatonicChordScale(rootPc: number, isMinor: boolean): { steps: ChordScaleStep[]; ascLength: number } {
-  const scaleIntervals = isMinor ? LINEAR_INTERVALS.minor : LINEAR_INTERVALS.major;
-  const numerals = isMinor
-    ? ['i', 'ii°', 'III', 'iv', 'v', 'VI', 'VII']
-    : ['I', 'ii', 'iii', 'IV', 'V', 'vi', 'vii°'];
+function buildMajorChordScale(rootPc: number): { steps: ChordScaleStep[]; ascLength: number } {
+  const scaleIntervals = SCALE_INTERVALS.major;
+  const numerals = ['I', 'ii', 'iii', 'IV', 'V', 'vi', 'vii°'];
 
   const ascending: ChordScaleStep[] = scaleIntervals.map((_, degIdx) => {
     const r = (rootPc + scaleIntervals[degIdx]) % 12;
@@ -80,50 +81,61 @@ function buildDiatonicChordScale(rootPc: number, isMinor: boolean): { steps: Cho
     const fifth = (rootPc + scaleIntervals[(degIdx + 4) % 7]) % 12;
     return { numeral: numerals[degIdx], pitchClasses: [r, third, fifth] };
   });
-  // Top octave tonic triad
-  ascending.push({ numeral: numerals[0], pitchClasses: ascending[0].pitchClasses });
+  ascending.push({ numeral: 'I', pitchClasses: ascending[0].pitchClasses });
 
   const descending = [...ascending].reverse().slice(1);
   return { steps: [...ascending, ...descending], ascLength: ascending.length };
 }
 
-function generateScalePrompt(settings: V2ScalesSettings, prevTitle?: string): ScalePrompt {
-  const roots = [...NATURAL_ROOTS];
-  if (settings.includeAccidentals) roots.push(...ACCIDENTAL_ROOTS);
+type BucketId = 'oneOctAllKeys' | 'twoOctOneHand' | 'majorChordScales' | 'naturalModes';
 
-  type Choice =
-    | { type: 'linear'; scaleKind: LinearScaleKind }
-    | { type: 'chordScale'; isMinor: boolean };
-
-  const choices: Choice[] = [];
-  if (settings.includeMajor) choices.push({ type: 'linear', scaleKind: 'major' });
-  if (settings.includeMinor) choices.push({ type: 'linear', scaleKind: 'minor' });
-  if (settings.includeModes) {
-    (['dorian', 'mixolydian', 'lydian', 'phrygian', 'locrian'] as LinearScaleKind[]).forEach(m =>
-      choices.push({ type: 'linear', scaleKind: m }),
-    );
-  }
-  if (settings.includeChordScales) {
-    choices.push({ type: 'chordScale', isMinor: false });
-    if (settings.includeMinor) choices.push({ type: 'chordScale', isMinor: true });
-  }
-
-  if (choices.length === 0) {
-    choices.push({ type: 'linear', scaleKind: 'major' });
-  }
-
-  for (let attempt = 0; attempt < 15; attempt++) {
-    const root = roots[Math.floor(Math.random() * roots.length)];
-    const rootPc = rootToPitchClass(root);
-    const choice = choices[Math.floor(Math.random() * choices.length)];
-
-    if (choice.type === 'chordScale') {
-      const title = `${root} ${choice.isMinor ? 'Minor' : 'Major'} — Chord Scale`;
-      if (title === prevTitle && (roots.length > 1 || choices.length > 1) && attempt < 14) continue;
-      const { steps, ascLength } = buildDiatonicChordScale(rootPc, choice.isMinor);
+function generateFromBucket(bucket: BucketId): ScalePrompt {
+  switch (bucket) {
+    case 'oneOctAllKeys': {
+      const root = ALL_KEYS_ROOTS[Math.floor(Math.random() * ALL_KEYS_ROOTS.length)];
+      const isMinor = Math.random() < 0.5;
+      const rootPc = rootToPitchClass(root);
+      const { pcs, ascLength } = buildLinearPitchClasses(
+        rootPc,
+        isMinor ? SCALE_INTERVALS.minor : SCALE_INTERVALS.major,
+        1,
+      );
       return {
-        title,
-        subtitle: '2 Hands Diatonic Triads · Up & Down 1 Octave',
+        title: `${root} ${isMinor ? 'Minor' : 'Major'} — 1 Octave`,
+        subtitle: 'Forward & Back · 1 Octave',
+        kind: 'linear1Oct',
+        expectedPitchClasses: pcs,
+        chordSteps: [],
+        ascLength,
+      };
+    }
+
+    case 'twoOctOneHand': {
+      const root = NATURAL_ROOTS[Math.floor(Math.random() * NATURAL_ROOTS.length)];
+      const isMinor = Math.random() < 0.5;
+      const rootPc = rootToPitchClass(root);
+      const { pcs, ascLength } = buildLinearPitchClasses(
+        rootPc,
+        isMinor ? SCALE_INTERVALS.minor : SCALE_INTERVALS.major,
+        2,
+      );
+      return {
+        title: `${root} ${isMinor ? 'Minor' : 'Major'} — 2 Octaves`,
+        subtitle: '1 Hand · 2 Octaves Forward & Back',
+        kind: 'linear2Oct',
+        expectedPitchClasses: pcs,
+        chordSteps: [],
+        ascLength,
+      };
+    }
+
+    case 'majorChordScales': {
+      const root = NATURAL_ROOTS[Math.floor(Math.random() * NATURAL_ROOTS.length)];
+      const rootPc = rootToPitchClass(root);
+      const { steps, ascLength } = buildMajorChordScale(rootPc);
+      return {
+        title: `${root} Major — Chord Scale`,
+        subtitle: 'Diatonic Triads · 1 Octave Forward & Back',
         kind: 'chordScale',
         expectedPitchClasses: [],
         chordSteps: steps,
@@ -131,29 +143,43 @@ function generateScalePrompt(settings: V2ScalesSettings, prevTitle?: string): Sc
       };
     }
 
-    const meta = LINEAR_LABELS[choice.scaleKind];
-    const title = `${root} ${meta.name}`;
-    if (title === prevTitle && (roots.length > 1 || choices.length > 1) && attempt < 14) continue;
-    const { pcs, ascLength } = buildTwoOctavePitchClasses(rootPc, LINEAR_INTERVALS[choice.scaleKind]);
-    return {
-      title,
-      subtitle: meta.hint,
-      kind: 'linear2Oct',
-      expectedPitchClasses: pcs,
-      chordSteps: [],
-      ascLength,
-    };
+    case 'naturalModes': {
+      const root = NATURAL_ROOTS[Math.floor(Math.random() * NATURAL_ROOTS.length)];
+      const mode = MODE_OPTIONS[Math.floor(Math.random() * MODE_OPTIONS.length)];
+      const rootPc = rootToPitchClass(root);
+      const { pcs, ascLength } = buildLinearPitchClasses(rootPc, SCALE_INTERVALS[mode.id], 1);
+      return {
+        title: `${root} ${mode.label}`,
+        subtitle: 'Mode · 1 Octave Forward & Back',
+        kind: 'linear1Oct',
+        expectedPitchClasses: pcs,
+        chordSteps: [],
+        ascLength,
+      };
+    }
+  }
+}
+
+function generateScalePrompt(settings: V2ScalesSettings, prevTitle?: string): ScalePrompt {
+  const activeBuckets: BucketId[] = [];
+  if (settings.oneOctAllKeys) activeBuckets.push('oneOctAllKeys');
+  if (settings.twoOctOneHand) activeBuckets.push('twoOctOneHand');
+  if (settings.majorChordScales) activeBuckets.push('majorChordScales');
+  if (settings.naturalModes) activeBuckets.push('naturalModes');
+
+  if (activeBuckets.length === 0) {
+    activeBuckets.push('oneOctAllKeys');
   }
 
-  const fallback = buildTwoOctavePitchClasses(0, LINEAR_INTERVALS.major);
-  return {
-    title: 'C Major Scale',
-    subtitle: '2 Hands · 2 Octaves Up & Down',
-    kind: 'linear2Oct',
-    expectedPitchClasses: fallback.pcs,
-    chordSteps: [],
-    ascLength: fallback.ascLength,
-  };
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const bucket = activeBuckets[Math.floor(Math.random() * activeBuckets.length)];
+    const candidate = generateFromBucket(bucket);
+    if (candidate.title !== prevTitle || attempt === 15) {
+      return candidate;
+    }
+  }
+
+  return generateFromBucket(activeBuckets[0]);
 }
 
 interface ScalesStageProps {
@@ -309,8 +335,13 @@ export const ScalesStage: React.FC<ScalesStageProps> = ({
 
   const toggleSetting = (patch: Partial<V2ScalesSettings>) => {
     const merged = { ...settings, ...patch };
-    // Ensure at least one scale drill stays enabled
-    if (!merged.includeMajor && !merged.includeMinor && !merged.includeModes && !merged.includeChordScales) {
+    // Ensure at least one of the 4 practice buckets stays enabled
+    if (
+      !merged.oneOctAllKeys &&
+      !merged.twoOctOneHand &&
+      !merged.majorChordScales &&
+      !merged.naturalModes
+    ) {
       return;
     }
     onUpdateSettings(patch);
@@ -321,6 +352,19 @@ export const ScalesStage: React.FC<ScalesStageProps> = ({
     prompt.kind === 'chordScale' ? prompt.chordSteps.length : prompt.expectedPitchClasses.length;
   const progressPct = totalSteps > 0 ? Math.round((stepIndex / totalSteps) * 100) : 0;
 
+  const getLinearDirectionLabel = () => {
+    if (prompt.kind === 'linear1Oct') {
+      if (stepIndex < 7) return '↑ Ascending';
+      if (stepIndex === 7) return '★ Top Note';
+      return '↓ Descending';
+    }
+    if (stepIndex < 7) return '↑ Octave 1 Ascending';
+    if (stepIndex < 14) return '↑ Octave 2 Ascending';
+    if (stepIndex === 14) return '★ Top Note (2nd Octave)';
+    if (stepIndex < 22) return '↓ Octave 2 Descending';
+    return '↓ Octave 1 Descending';
+  };
+
   return (
     <div className="space-y-4">
       <CheatsheetModal
@@ -329,58 +373,48 @@ export const ScalesStage: React.FC<ScalesStageProps> = ({
         initialTab="modes"
       />
 
-      {/* Compact Scales & Modes Controls */}
+      {/* 4 Exact Scale Practice Buckets */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 px-4 py-3 shadow-sm">
         <div className="flex flex-wrap items-center gap-1.5">
           <button
-            onClick={() => toggleSetting({ includeMajor: !settings.includeMajor })}
+            onClick={() => toggleSetting({ oneOctAllKeys: !settings.oneOctAllKeys })}
             className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
-              settings.includeMajor
+              settings.oneOctAllKeys
                 ? 'bg-slate-900 text-white border-slate-900'
                 : 'bg-white text-slate-600 border-slate-200'
             }`}
           >
-            Major (2 Oct)
+            1-Oct Maj/Min (All Keys)
           </button>
           <button
-            onClick={() => toggleSetting({ includeMinor: !settings.includeMinor })}
+            onClick={() => toggleSetting({ twoOctOneHand: !settings.twoOctOneHand })}
             className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
-              settings.includeMinor
+              settings.twoOctOneHand
                 ? 'bg-slate-900 text-white border-slate-900'
                 : 'bg-white text-slate-600 border-slate-200'
             }`}
           >
-            Minor (2 Oct)
+            2-Oct Maj/Min (1 Hand)
           </button>
           <button
-            onClick={() => toggleSetting({ includeModes: !settings.includeModes })}
+            onClick={() => toggleSetting({ majorChordScales: !settings.majorChordScales })}
             className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
-              settings.includeModes
+              settings.majorChordScales
                 ? 'bg-slate-900 text-white border-slate-900'
                 : 'bg-white text-slate-600 border-slate-200'
             }`}
           >
-            Modes
+            Major Chord Scales (1 Oct)
           </button>
           <button
-            onClick={() => toggleSetting({ includeChordScales: !settings.includeChordScales })}
+            onClick={() => toggleSetting({ naturalModes: !settings.naturalModes })}
             className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
-              settings.includeChordScales
+              settings.naturalModes
                 ? 'bg-slate-900 text-white border-slate-900'
                 : 'bg-white text-slate-600 border-slate-200'
             }`}
           >
-            Chord Scales
-          </button>
-          <button
-            onClick={() => toggleSetting({ includeAccidentals: !settings.includeAccidentals })}
-            className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
-              settings.includeAccidentals
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-600 border-slate-200'
-            }`}
-          >
-            Sharp/Flat Keys
+            Natural Modes (1 Oct)
           </button>
         </div>
 
@@ -442,24 +476,18 @@ export const ScalesStage: React.FC<ScalesStageProps> = ({
         ) : (
           <>
             <div className="text-sm text-slate-500 mb-5">
-              {stepIndex < 7
-                ? '↑ Octave 1 Ascending'
-                : stepIndex < 14
-                  ? '↑ Octave 2 Ascending'
-                  : stepIndex === 14
-                    ? '★ Top Note (2nd Octave Root)'
-                    : stepIndex < 22
-                      ? '↓ Octave 2 Descending'
-                      : '↓ Octave 1 Descending'}{' '}
-              · Note {stepIndex + 1} of {totalSteps}
+              {getLinearDirectionLabel()} · Note {stepIndex + 1} of {totalSteps}
             </div>
 
-            {/* 2-Octave Step Dots (octave landmarks slightly wider) */}
+            {/* Step Dots (octave landmarks slightly wider) */}
             <div className="flex flex-wrap justify-center gap-1.5 max-w-xl mx-auto mb-6">
               {prompt.expectedPitchClasses.map((_, idx) => {
                 const isDone = idx < stepIndex;
                 const isCurrent = idx === stepIndex;
-                const isLandmark = idx === 0 || idx === 7 || idx === 14 || idx === 21 || idx === 28;
+                const isLandmark =
+                  prompt.kind === 'linear1Oct'
+                    ? idx === 0 || idx === 7 || idx === 14
+                    : idx === 0 || idx === 7 || idx === 14 || idx === 21 || idx === 28;
                 return (
                   <div
                     key={idx}

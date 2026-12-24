@@ -29,11 +29,10 @@ export interface V2ChordsSettings {
 }
 
 export interface V2ScalesSettings {
-  includeMajor: boolean;
-  includeMinor: boolean;
-  includeModes: boolean;
-  includeChordScales: boolean;
-  includeAccidentals: boolean;
+  oneOctAllKeys: boolean;
+  twoOctOneHand: boolean;
+  majorChordScales: boolean;
+  naturalModes: boolean;
 }
 
 export interface V2EarSettings {
