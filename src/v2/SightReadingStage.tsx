@@ -3,7 +3,7 @@ import type { MidiNoteEvent, Note } from '../types';
 import { Clef } from '../types';
 import type { UseMidiReturn } from '../hooks/useMidi';
 import { keyUsesFlats, midiToNote } from '../utils/midiNoteMap';
-import { playMetronomeTick } from './audioSynth';
+import { playMetronomeTick, unlockMobileAudio } from './audioSynth';
 import { buildScaleMidiPool, generatePhrase, V2_KEY_OPTIONS } from './phraseGenerator';
 import { PhraseStaffDisplay } from './PhraseStaffDisplay';
 import type { PhraseNoteStatus } from './PhraseStaffDisplay';
@@ -27,183 +27,61 @@ export const SightReadingStage: React.FC<SightReadingStageProps> = ({
   const [phrase, setPhrase] = useState(() => generatePhrase(settings));
   const [activeIndex, setActiveIndex] = useState(0);
   const [statuses, setStatuses] = useState<PhraseNoteStatus[]>(() => new Array(8).fill('pending'));
-  const [countInBeat, setCountInBeat] = useState<number | null>(
-    settings.timingMode === 'pulse' ? 1 : null,
-  );
+  const [metronomeBeat, setMetronomeBeat] = useState<number | null>(null);
   const [wrongPlayedNote, setWrongPlayedNote] = useState<Note | null>(null);
   const [phrasesCompleted, setPhrasesCompleted] = useState(0);
-  const [cleanStreak, setCleanStreak] = useState(0);
-  const [statusMessage, setStatusMessage] = useState('');
 
-  // Mutable ref mirrors for clean beat-tick and MIDI closures without stale state
   const phraseRef = useRef(phrase);
   const activeIndexRef = useRef(activeIndex);
   const statusesRef = useRef(statuses);
-  const countInRef = useRef(countInBeat);
-  const beatAnsweredRef = useRef(false);
   const settingsRef = useRef(settings);
 
   useEffect(() => {
     phraseRef.current = phrase;
     activeIndexRef.current = activeIndex;
     statusesRef.current = statuses;
-    countInRef.current = countInBeat;
     settingsRef.current = settings;
   });
 
-  const loadNextPhrase = useCallback(
-    (nextSettings: V2SightReadingSettings, currentStatuses?: PhraseNoteStatus[]) => {
-      let effectiveBpm = nextSettings.bpm;
+  const loadNextPhrase = useCallback((nextSettings: V2SightReadingSettings) => {
+    const fresh = generatePhrase(nextSettings);
+    const freshStatuses: PhraseNoteStatus[] = new Array(fresh.notes.length).fill('pending');
+    phraseRef.current = fresh;
+    statusesRef.current = freshStatuses;
+    activeIndexRef.current = 0;
 
-      if (currentStatuses && nextSettings.timingMode === 'pulse' && nextSettings.autoTempo) {
-        const hits = currentStatuses.filter(s => s === 'correct').length;
-        if (hits >= 7) {
-          const nextClean = cleanStreak + 1;
-          if (nextClean >= 2) {
-            effectiveBpm = Math.min(120, nextSettings.bpm + 3);
-            setCleanStreak(0);
-            if (effectiveBpm !== nextSettings.bpm) {
-              onUpdateSettings({ bpm: effectiveBpm });
-              setStatusMessage(`Nice flow! Tempo nudged to ${effectiveBpm} BPM`);
-            }
-          } else {
-            setCleanStreak(nextClean);
-          }
-        } else if (hits <= 4) {
-          setCleanStreak(0);
-          effectiveBpm = Math.max(40, nextSettings.bpm - 3);
-          if (effectiveBpm !== nextSettings.bpm) {
-            onUpdateSettings({ bpm: effectiveBpm });
-            setStatusMessage(`Easing tempo to ${effectiveBpm} BPM so you can read ahead`);
-          }
-        } else {
-          setCleanStreak(0);
-        }
-      }
+    setPhrase(fresh);
+    setStatuses(freshStatuses);
+    setActiveIndex(0);
+    setWrongPlayedNote(null);
+  }, []);
 
-      const fresh = generatePhrase({ ...nextSettings, bpm: effectiveBpm });
-      const freshStatuses: PhraseNoteStatus[] = new Array(fresh.notes.length).fill('pending');
-      phraseRef.current = fresh;
-      statusesRef.current = freshStatuses;
-      activeIndexRef.current = 0;
-      beatAnsweredRef.current = false;
-
-      setPhrase(fresh);
-      setStatuses(freshStatuses);
-      setActiveIndex(0);
-      setWrongPlayedNote(null);
-
-      if (nextSettings.timingMode === 'pulse') {
-        // 2-beat quick lookahead between phrases (4-beat on very first phrase)
-        countInRef.current = 3;
-        setCountInBeat(3);
-      } else {
-        countInRef.current = null;
-        setCountInBeat(null);
-      }
-    },
-    [cleanStreak, onUpdateSettings],
-  );
-
-  // Pulse clock: handles count-in read-ahead beats and steady quarter-note beat progression
+  // Optional non-blocking audible metronome — just gives a steady beat to play along with!
   useEffect(() => {
-    if (settings.timingMode !== 'pulse') return;
+    if (!settings.metronomeEnabled) return;
 
     const beatMs = Math.round((60 / settings.bpm) * 1000);
-    // Play initial tick on phrase/tempo start
-    playMetronomeTick(true, countInRef.current !== null);
+    let beatCounter = 0;
+    playMetronomeTick(true);
 
     const intervalId = window.setInterval(() => {
-      const ci = countInRef.current;
-      if (ci !== null) {
-        if (ci < 4) {
-          const nextCi = ci + 1;
-          countInRef.current = nextCi;
-          setCountInBeat(nextCi);
-          playMetronomeTick(false, true);
-        } else {
-          // Count-in finished -> Beat 1 of Bar 1 starts now!
-          countInRef.current = null;
-          activeIndexRef.current = 0;
-          beatAnsweredRef.current = false;
-          setCountInBeat(null);
-          setActiveIndex(0);
-          playMetronomeTick(true, false);
-        }
-        return;
-      }
-
-      // Finalize previous beat before advancing cursor: if unanswered, mark missed & keep moving!
-      const idx = activeIndexRef.current;
-      const curPhrase = phraseRef.current;
-      const nextStatuses = [...statusesRef.current];
-
-      if (!beatAnsweredRef.current && nextStatuses[idx] === 'pending') {
-        nextStatuses[idx] = 'missed';
-        statusesRef.current = nextStatuses;
-        setStatuses(nextStatuses);
-        onRecordAttempt(false);
-      }
-
-      const nextIdx = idx + 1;
-      if (nextIdx >= curPhrase.notes.length) {
-        setPhrasesCompleted(p => p + 1);
-        loadNextPhrase(settingsRef.current, nextStatuses);
-        playMetronomeTick(true, true);
-      } else {
-        activeIndexRef.current = nextIdx;
-        beatAnsweredRef.current = false;
-        setActiveIndex(nextIdx);
-        setWrongPlayedNote(null);
-        playMetronomeTick(nextIdx % 4 === 0, false);
-      }
+      beatCounter = (beatCounter + 1) % 4;
+      setMetronomeBeat(beatCounter);
+      playMetronomeTick(beatCounter === 0);
     }, beatMs);
 
     return () => window.clearInterval(intervalId);
-  }, [
-    settings.timingMode,
-    settings.bpm,
-    settings.clef,
-    settings.keyRoot,
-    settings.keyMode,
-    settings.includeAccidentals,
-    loadNextPhrase,
-    onRecordAttempt,
-  ]);
+  }, [settings.metronomeEnabled, settings.bpm]);
 
+  // Immediate MIDI / on-screen response (Wait Mode — never blocks input!)
   const handlePlayedMidi = useCallback(
     (midiNumber: number) => {
       const s = settingsRef.current;
-      // Ignore accidental presses during count-in read-ahead
-      if (s.timingMode === 'pulse' && countInRef.current !== null) return;
-
       const curPhrase = phraseRef.current;
       const idx = activeIndexRef.current;
       const target = curPhrase.notes[idx];
       if (!target) return;
 
-      if (s.timingMode === 'pulse') {
-        if (beatAnsweredRef.current) return; // Already answered this beat
-        beatAnsweredRef.current = true;
-
-        const isCorrect = midiNumber === target.midiNumber;
-        const nextStatuses = [...statusesRef.current];
-        nextStatuses[idx] = isCorrect ? 'correct' : 'missed';
-        statusesRef.current = nextStatuses;
-        setStatuses(nextStatuses);
-        onRecordAttempt(isCorrect);
-
-        if (!isCorrect) {
-          const preferFlats = keyUsesFlats(s.keyRoot, s.keyMode);
-          const noteClef = s.clef === Clef.GRAND ? (midiNumber >= 60 ? Clef.TREBLE : Clef.BASS) : s.clef;
-          setWrongPlayedNote(midiToNote(midiNumber, noteClef, preferFlats, s.keyRoot, s.keyMode));
-        } else {
-          setWrongPlayedNote(null);
-        }
-        return;
-      }
-
-      // Wait mode: advance immediately on right note, show ghost note on wrong note
       const isCorrect = midiNumber === target.midiNumber;
       onRecordAttempt(isCorrect);
 
@@ -217,7 +95,7 @@ export const SightReadingStage: React.FC<SightReadingStageProps> = ({
         const nextIdx = idx + 1;
         if (nextIdx >= curPhrase.notes.length) {
           setPhrasesCompleted(p => p + 1);
-          loadNextPhrase(s, nextStatuses);
+          loadNextPhrase(s);
         } else {
           activeIndexRef.current = nextIdx;
           setActiveIndex(nextIdx);
@@ -241,19 +119,14 @@ export const SightReadingStage: React.FC<SightReadingStageProps> = ({
   const applySettingPatch = (patch: Partial<V2SightReadingSettings>) => {
     const merged = { ...settings, ...patch };
     onUpdateSettings(patch);
-    const fresh = generatePhrase(merged);
-    const freshStatuses: PhraseNoteStatus[] = new Array(fresh.notes.length).fill('pending');
-    phraseRef.current = fresh;
-    statusesRef.current = freshStatuses;
-    activeIndexRef.current = 0;
-    beatAnsweredRef.current = false;
-    countInRef.current = merged.timingMode === 'pulse' ? 1 : null;
+    loadNextPhrase(merged);
+  };
 
-    setPhrase(fresh);
-    setStatuses(freshStatuses);
-    setActiveIndex(0);
-    setWrongPlayedNote(null);
-    setCountInBeat(merged.timingMode === 'pulse' ? 1 : null);
+  const toggleMetronome = () => {
+    unlockMobileAudio();
+    const nextEnabled = !settings.metronomeEnabled;
+    onUpdateSettings({ metronomeEnabled: nextEnabled });
+    setMetronomeBeat(nextEnabled ? 0 : null);
   };
 
   const keyboardNotes = useMemo(() => {
@@ -277,38 +150,36 @@ export const SightReadingStage: React.FC<SightReadingStageProps> = ({
       {/* Compact inline Sight Reading controls */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 px-4 py-3 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
-          {/* Timing toggle */}
-          <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
-            <button
-              onClick={() => applySettingPatch({ timingMode: 'pulse' })}
-              className={`px-3 py-1 rounded-md text-xs font-semibold transition ${
-                settings.timingMode === 'pulse' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Pulse ({settings.bpm} BPM)
-            </button>
-            <button
-              onClick={() => applySettingPatch({ timingMode: 'wait' })}
-              className={`px-3 py-1 rounded-md text-xs font-semibold transition ${
-                settings.timingMode === 'wait' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Wait Mode
-            </button>
-          </div>
+          {/* Optional Audible Metronome Toggle */}
+          <button
+            onClick={toggleMetronome}
+            className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
+              settings.metronomeEnabled
+                ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+            }`}
+          >
+            {settings.metronomeEnabled ? `🔊 Metronome: ${settings.bpm} BPM` : '🔇 Metronome Off'}
+          </button>
 
-          {settings.timingMode === 'pulse' && (
+          {settings.metronomeEnabled && (
             <div className="inline-flex items-center gap-1">
               <button
-                onClick={() => onUpdateSettings({ bpm: Math.max(40, settings.bpm - 4) })}
-                className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+                onClick={() => {
+                  unlockMobileAudio();
+                  onUpdateSettings({ bpm: Math.max(40, settings.bpm - 5) });
+                }}
+                className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
                 title="Slower"
               >
                 −
               </button>
               <button
-                onClick={() => onUpdateSettings({ bpm: Math.min(120, settings.bpm + 4) })}
-                className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+                onClick={() => {
+                  unlockMobileAudio();
+                  onUpdateSettings({ bpm: Math.min(140, settings.bpm + 5) });
+                }}
+                className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
                 title="Faster"
               >
                 +
@@ -365,10 +236,6 @@ export const SightReadingStage: React.FC<SightReadingStageProps> = ({
         </div>
       </div>
 
-      {statusMessage && (
-        <div className="text-center text-xs font-medium text-blue-600">{statusMessage}</div>
-      )}
-
       <PhraseStaffDisplay
         phrase={phrase}
         activeIndex={activeIndex}
@@ -378,7 +245,7 @@ export const SightReadingStage: React.FC<SightReadingStageProps> = ({
         keyMode={settings.keyMode}
         showWordHints={settings.showWordHints}
         showAnswer={settings.showAnswer}
-        countInBeat={countInBeat}
+        metronomeBeat={settings.metronomeEnabled ? (metronomeBeat ?? 0) : null}
         wrongPlayedNote={wrongPlayedNote}
       />
 

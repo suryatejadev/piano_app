@@ -3,7 +3,12 @@ import { MidiConnectionStatus } from '../components/MidiConnectionStatus';
 import type { UseMidiReturn } from '../hooks/useMidi';
 import type { SessionRecord } from '../lib/statsService';
 import { Clef, KeyMode } from '../types';
-import { ensureRunningAudioContext, playSectionChime } from './audioSynth';
+import {
+  ensureRunningAudioContext,
+  installGlobalAudioUnlockListeners,
+  playSectionChime,
+  unlockMobileAudio,
+} from './audioSynth';
 import { ChordsStage } from './ChordsStage';
 import { EarStage } from './EarStage';
 import { ScalesStage } from './ScalesStage';
@@ -26,19 +31,19 @@ const WORKOUT_SECTIONS: SectionMeta[] = [
   {
     id: 'scales',
     label: 'Scales',
-    shortDesc: 'Hands-on-keys warmup & key fluency',
+    shortDesc: '2-Octave Major & Minor · Modes · Chord Scales',
     weight: 0.2,
   },
   {
     id: 'sight-reading',
     label: 'Sight Reading',
-    shortDesc: 'Stationary 2-bar musical words & pulse',
+    shortDesc: 'Stationary 2-bar musical words & optional beat',
     weight: 0.35,
   },
   {
     id: 'chords',
     label: 'Chords & Improv',
-    shortDesc: 'Inversions, Roman numerals & progressions',
+    shortDesc: 'Triads first · Cheatsheet · 7ths & Progressions',
     weight: 0.3,
   },
   {
@@ -58,26 +63,27 @@ const createDefaultSettings = (showKeys: boolean): V2WorkoutSettings => ({
     keyRoot: 'C',
     keyMode: KeyMode.MAJOR,
     includeAccidentals: false,
-    timingMode: 'pulse',
-    bpm: 56,
-    autoTempo: true,
+    metronomeEnabled: false,
+    bpm: 60,
     showWordHints: true,
     showAnswer: false,
   },
   chords: {
-    includeSeventhChords: true,
-    includeInversions: true,
-    includeRomanNumerals: true,
-    includeProgressions: true,
+    includeSeventhChords: false,
+    includeInversions: false,
+    includeRomanNumerals: false,
+    includeProgressions: false,
     includeAccidentals: false,
   },
   scales: {
+    includeMajor: true,
     includeMinor: true,
-    includePentatonic: true,
+    includeModes: false,
+    includeChordScales: false,
     includeAccidentals: false,
   },
   ear: {
-    includeThreeNoteCells: true,
+    includeThreeNoteCells: false,
     includeAccidentals: false,
   },
 });
@@ -181,7 +187,12 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
     });
   };
 
+  useEffect(() => {
+    installGlobalAudioUnlockListeners();
+  }, []);
+
   const startWorkout = useCallback(() => {
+    unlockMobileAudio();
     void ensureRunningAudioContext();
     stageIndexRef.current = 0;
     stageElapsedRef.current = 0;
@@ -419,8 +430,8 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
               </div>
             </div>
 
-            {/* On-screen keyboard convenience toggle */}
-            <div className="flex items-center justify-center">
+            {/* On-screen keyboard + Phone Sound Check */}
+            <div className="flex flex-wrap items-center justify-center gap-4">
               <label className="inline-flex items-center gap-2.5 cursor-pointer text-sm text-slate-600">
                 <input
                   type="checkbox"
@@ -430,8 +441,18 @@ export const WorkoutView: React.FC<WorkoutViewProps> = ({
                   }
                   className="w-4 h-4 rounded accent-slate-900"
                 />
-                <span>Show on-screen keyboard buttons (useful without MIDI)</span>
+                <span>Show on-screen keyboard</span>
               </label>
+
+              <button
+                onClick={() => {
+                  unlockMobileAudio();
+                  playSectionChime(false);
+                }}
+                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition"
+              >
+                🔊 Test Phone Sound
+              </button>
             </div>
 
             {/* Single-Tap Start CTA */}

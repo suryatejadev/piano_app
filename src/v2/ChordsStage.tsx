@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { MidiNoteEvent } from '../types';
 import type { UseMidiReturn } from '../hooks/useMidi';
+import { CheatsheetModal } from './CheatsheetModal';
 import type { V2ChordsSettings } from './types';
 
 const CHROMATIC_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -227,11 +228,16 @@ export const ChordsStage: React.FC<ChordsStageProps> = ({
     tone: 'info',
   });
   const [completedChords, setCompletedChords] = useState(0);
+  const [cheatsheetOpen, setCheatsheetOpen] = useState(false);
 
   // Spaced-repetition short-term retry queue for missed/slow cards (>4.5s)
   const retryQueueRef = useRef<Array<{ card: ChordPrompt; dueIn: number }>>([]);
   const cardShownAtRef = useRef<number>(0);
   const enteredMidisRef = useRef<number[]>([]);
+  const lastCompletedChordRef = useRef<{ pcs: Set<number>; time: number }>({
+    pcs: new Set(),
+    time: 0,
+  });
 
   const promptRef = useRef(prompt);
   const stepIdxRef = useRef(stepIdx);
@@ -292,14 +298,23 @@ export const ChordsStage: React.FC<ChordsStageProps> = ({
       if (!curStep) return;
 
       const pc = ((midiNumber % 12) + 12) % 12;
+      const now = Date.now();
 
       if (!curStep.pitchClasses.includes(pc)) {
+        // Absorb trailing second-hand chord fingers within 350ms after completing previous step
+        if (
+          isMidiHardware &&
+          lastCompletedChordRef.current.pcs.has(pc) &&
+          now - lastCompletedChordRef.current.time < 350
+        ) {
+          return;
+        }
         enteredMidisRef.current = [];
         setEnteredCount(0);
         onRecordAttempt(false);
         scheduleWeakCardRetry(curPrompt);
         setFeedback({
-          text: `Not in chord (${CHROMATIC_SHARP[pc]}) · Hint: ${curPrompt.revealHint}`,
+          text: `Not in chord (${CHROMATIC_SHARP[pc]}) · Answer: ${curPrompt.revealHint}`,
           tone: 'err',
         });
         return;
@@ -340,6 +355,10 @@ export const ChordsStage: React.FC<ChordsStageProps> = ({
       }
 
       // Current chord step succeeded!
+      lastCompletedChordRef.current = {
+        pcs: new Set(curStep.pitchClasses),
+        time: now,
+      };
       enteredMidisRef.current = [];
       setEnteredCount(0);
 
@@ -386,19 +405,18 @@ export const ChordsStage: React.FC<ChordsStageProps> = ({
 
   return (
     <div className="space-y-4">
+      <CheatsheetModal
+        open={cheatsheetOpen}
+        onClose={() => setCheatsheetOpen(false)}
+        initialTab="chords"
+      />
+
       {/* Inline Chords & Improv Filter Chips */}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 px-4 py-3 shadow-sm">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => toggleSetting({ includeSeventhChords: !settings.includeSeventhChords })}
-            className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
-              settings.includeSeventhChords
-                ? 'bg-slate-900 text-white border-slate-900'
-                : 'bg-white text-slate-600 border-slate-200'
-            }`}
-          >
-            7th Chords
-          </button>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mr-1">
+            Add:
+          </span>
           <button
             onClick={() => toggleSetting({ includeInversions: !settings.includeInversions })}
             className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
@@ -408,6 +426,16 @@ export const ChordsStage: React.FC<ChordsStageProps> = ({
             }`}
           >
             Inversions
+          </button>
+          <button
+            onClick={() => toggleSetting({ includeProgressions: !settings.includeProgressions })}
+            className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
+              settings.includeProgressions
+                ? 'bg-slate-900 text-white border-slate-900'
+                : 'bg-white text-slate-600 border-slate-200'
+            }`}
+          >
+            Progressions
           </button>
           <button
             onClick={() => toggleSetting({ includeRomanNumerals: !settings.includeRomanNumerals })}
@@ -420,14 +448,14 @@ export const ChordsStage: React.FC<ChordsStageProps> = ({
             Roman Numerals
           </button>
           <button
-            onClick={() => toggleSetting({ includeProgressions: !settings.includeProgressions })}
+            onClick={() => toggleSetting({ includeSeventhChords: !settings.includeSeventhChords })}
             className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
-              settings.includeProgressions
+              settings.includeSeventhChords
                 ? 'bg-slate-900 text-white border-slate-900'
                 : 'bg-white text-slate-600 border-slate-200'
             }`}
           >
-            Progressions
+            7th Chords
           </button>
           <button
             onClick={() => toggleSetting({ includeAccidentals: !settings.includeAccidentals })}
@@ -441,7 +469,13 @@ export const ChordsStage: React.FC<ChordsStageProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-3 text-xs font-semibold text-slate-600">
+        <div className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+          <button
+            onClick={() => setCheatsheetOpen(true)}
+            className="px-2.5 py-1 rounded-md bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 transition"
+          >
+            📖 Cheatsheet
+          </button>
           <span>
             Solved: <span className="text-emerald-600">{completedChords}</span>
           </span>

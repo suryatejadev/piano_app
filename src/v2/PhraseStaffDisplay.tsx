@@ -39,7 +39,7 @@ interface PhraseStaffDisplayProps {
   keyMode: KeyMode;
   showWordHints: boolean;
   showAnswer: boolean;
-  countInBeat: number | null; // 1..4 during read-ahead count-in, null when playing
+  metronomeBeat: number | null; // 0..3 when optional background metronome is running
   wrongPlayedNote: Note | null;
 }
 
@@ -52,7 +52,7 @@ export const PhraseStaffDisplay: React.FC<PhraseStaffDisplayProps> = ({
   keyMode,
   showWordHints,
   showAnswer,
-  countInBeat,
+  metronomeBeat,
   wrongPlayedNote,
 }) => {
   const isGrandStaff = clef === Clef.GRAND;
@@ -199,7 +199,6 @@ export const PhraseStaffDisplay: React.FC<PhraseStaffDisplayProps> = ({
           const x2 = getNoteX(word.startIndex + word.length - 1) + 16;
           const mid = (x1 + x2) / 2;
           const isActiveBar =
-            countInBeat === null &&
             activeIndex >= word.startIndex &&
             activeIndex < word.startIndex + word.length;
           const stroke = isActiveBar ? '#2563eb' : '#94a3b8';
@@ -233,7 +232,7 @@ export const PhraseStaffDisplay: React.FC<PhraseStaffDisplayProps> = ({
     const noteX = getNoteX(index);
     const { noteY, position, lines } = getNoteRenderContext(note);
     const status = statuses[index] ?? 'pending';
-    const isActive = countInBeat === null && index === activeIndex;
+    const isActive = index === activeIndex;
 
     let color = '#1e293b'; // crisp slate so upcoming notes in the word are easy to read ahead
     if (status === 'correct') color = '#16a34a';
@@ -324,7 +323,7 @@ export const PhraseStaffDisplay: React.FC<PhraseStaffDisplayProps> = ({
   };
 
   const renderGhostWrongNote = () => {
-    if (!wrongPlayedNote || countInBeat !== null || activeIndex >= phrase.notes.length) return null;
+    if (!wrongPlayedNote || activeIndex >= phrase.notes.length) return null;
     const noteX = getNoteX(activeIndex) + 18;
     const { noteY, position, lines } = getNoteRenderContext(wrongPlayedNote);
     const color = '#fca5a5';
@@ -350,31 +349,27 @@ export const PhraseStaffDisplay: React.FC<PhraseStaffDisplayProps> = ({
 
   return (
     <div className="w-full bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-      {/* Read-ahead / Beat Status Pill */}
+      {/* Bar / Optional Metronome Beat Pill */}
       <div className="flex items-center justify-between mb-2 min-h-[28px]">
-        {countInBeat !== null ? (
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold">
-            <span>👀 Scan Word 1 ahead</span>
-            <span className="inline-flex gap-1 ml-1">
-              {[1, 2, 3, 4].map(b => (
+        <div className="inline-flex items-center gap-3 text-xs font-medium text-slate-500">
+          <span>
+            Bar {activeIndex < 4 ? 1 : 2} of 2 · Note {(activeIndex % 4) + 1}
+          </span>
+          {metronomeBeat !== null && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100">
+              {[0, 1, 2, 3].map(b => (
                 <span
                   key={b}
-                  className={`w-5 h-5 rounded-full inline-flex items-center justify-center text-xs font-bold ${
-                    b <= countInBeat ? 'bg-amber-500 text-white' : 'bg-amber-100 text-amber-600'
+                  className={`w-4 h-4 rounded-full inline-flex items-center justify-center text-[10px] font-bold transition ${
+                    b === metronomeBeat ? 'bg-blue-600 text-white scale-110' : 'text-slate-400'
                   }`}
                 >
-                  {b}
+                  {b + 1}
                 </span>
               ))}
             </span>
-          </div>
-        ) : (
-          <div className="inline-flex items-center gap-2 text-xs font-medium text-slate-500">
-            <span>Bar {activeIndex < 4 ? 1 : 2} of 2</span>
-            <span>·</span>
-            <span>Beat {(activeIndex % 4) + 1}</span>
-          </div>
-        )}
+          )}
+        </div>
 
         <div className="text-xs text-slate-400">
           {keyRoot} {keyMode === KeyMode.MAJOR ? 'Major' : 'Minor'} · {clef.charAt(0) + clef.slice(1).toLowerCase()}

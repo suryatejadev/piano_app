@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { MidiNoteEvent } from '../types';
 import type { UseMidiReturn } from '../hooks/useMidi';
-import { ensureRunningAudioContext, schedulePianoTone } from './audioSynth';
+import {
+  ensureRunningAudioContext,
+  isAudioReady,
+  schedulePianoTone,
+  unlockMobileAudio,
+} from './audioSynth';
 import type { V2EarSettings } from './types';
 
 const CHROMATIC_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -78,6 +83,7 @@ export const EarStage: React.FC<EarStageProps> = ({
   const [prompt, setPrompt] = useState<EarPrompt>(() => createEarPrompt(settings, 0, HOME_ROOTS[0]));
   const [matchedCount, setMatchedCount] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [audioUnlocked, setAudioUnlocked] = useState(() => isAudioReady());
   const [feedback, setFeedback] = useState<{ text: string; tone: 'ok' | 'err' | 'info' }>({
     text: '',
     tone: 'info',
@@ -87,6 +93,7 @@ export const EarStage: React.FC<EarStageProps> = ({
   const matchedRef = useRef(matchedCount);
   const solvedRef = useRef(solvedCount);
   const settingsRef = useRef(settings);
+  const lastMatchedNoteRef = useRef<{ pc: number; time: number }>({ pc: -1, time: 0 });
 
   useEffect(() => {
     promptRef.current = prompt;
@@ -97,19 +104,23 @@ export const EarStage: React.FC<EarStageProps> = ({
 
   const playPromptAudio = useCallback(async (targetPrompt: EarPrompt) => {
     const ctx = await ensureRunningAudioContext();
-    if (!ctx) return;
+    if (!ctx || ctx.state !== 'running') {
+      setAudioUnlocked(false);
+      return;
+    }
 
+    setAudioUnlocked(true);
     setIsPlaying(true);
     const start = ctx.currentTime + 0.06;
-    const spacing = 0.58;
+    const spacing = 0.62;
 
     targetPrompt.targetMidis.forEach((m, idx) => {
-      schedulePianoTone(ctx, m, start + idx * spacing, 0.55, 0.24);
+      schedulePianoTone(ctx, m, start + idx * spacing, 0.68, 0.6);
     });
 
     window.setTimeout(() => {
       setIsPlaying(false);
-    }, targetPrompt.targetMidis.length * spacing * 1000 + 150);
+    }, targetPrompt.targetMidis.length * spacing * 1000 + 180);
   }, []);
 
   // Auto-play initial phrase when Ear stage mounts
@@ -158,8 +169,10 @@ export const EarStage: React.FC<EarStageProps> = ({
 
       const playedPc = ((midiOrPc % 12) + 12) % 12;
       const expectedPc = expectedMidi % 12;
+      const now = Date.now();
 
       if (playedPc === expectedPc) {
+        lastMatchedNoteRef.current = { pc: playedPc, time: now };
         const nextIdx = idx + 1;
         if (nextIdx >= cur.targetMidis.length) {
           const updatedSolved = solvedRef.current + 1;
@@ -178,11 +191,18 @@ export const EarStage: React.FC<EarStageProps> = ({
           setFeedback({ text: `Good (${nextIdx}/${cur.targetMidis.length})`, tone: 'info' });
         }
       } else {
+        if (
+          isFullMidi &&
+          playedPc === lastMatchedNoteRef.current.pc &&
+          now - lastMatchedNoteRef.current.time < 300
+        ) {
+          return;
+        }
         matchedRef.current = 0;
         setMatchedCount(0);
         onRecordAttempt(false);
         setFeedback({
-          text: `Missed — start again from Home Note ${cur.homeName} (press Space or C1 to replay)`,
+          text: `Missed — start again from Home Note ${cur.homeName} (tap Replay or press C1)`,
           tone: 'err',
         });
       }
@@ -246,20 +266,38 @@ export const EarStage: React.FC<EarStageProps> = ({
             Solved: <span className="text-emerald-600">{solvedCount}</span>
           </span>
           <button
-            onClick={() => void playPromptAudio(prompt)}
+            onClick={() => {
+              unlockMobileAudio();
+              void playPromptAudio(prompt);
+            }}
             disabled={isPlaying}
             className="px-3 py-1 rounded-md bg-blue-600 hover:bg-blue-700 text-white transition disabled:opacity-50"
           >
-            {isPlaying ? 'Playing...' : 'Replay (Space / C1)'}
+            {isPlaying ? 'Playing...' : '🔊 Replay (Space / C1)'}
           </button>
           <button
-            onClick={() => advanceExercise()}
+            onClick={() => {
+              unlockMobileAudio();
+              advanceExercise();
+            }}
             className="px-3 py-1 rounded-md bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
           >
             Skip
           </button>
         </div>
       </div>
+
+      {!audioUnlocked && (
+        <button
+          onClick={() => {
+            unlockMobileAudio();
+            void playPromptAudio(prompt);
+          }}
+          className="w-full py-3.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-extrabold text-sm shadow-md transition"
+        >
+          🔊 Tap Screen Once to Enable Phone Audio &amp; Play Exercise
+        </button>
+      )}
 
       {/* Main Call & Response Card */}
       <div className="bg-white rounded-xl border border-slate-200 p-8 shadow-sm text-center">

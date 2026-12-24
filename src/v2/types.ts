@@ -14,9 +14,8 @@ export interface V2SightReadingSettings {
   keyRoot: string;
   keyMode: KeyMode;
   includeAccidentals: boolean;
-  timingMode: 'pulse' | 'wait';
+  metronomeEnabled: boolean;
   bpm: number;
-  autoTempo: boolean;
   showWordHints: boolean;
   showAnswer: boolean;
 }
@@ -30,8 +29,10 @@ export interface V2ChordsSettings {
 }
 
 export interface V2ScalesSettings {
+  includeMajor: boolean;
   includeMinor: boolean;
-  includePentatonic: boolean;
+  includeModes: boolean;
+  includeChordScales: boolean;
   includeAccidentals: boolean;
 }
 
